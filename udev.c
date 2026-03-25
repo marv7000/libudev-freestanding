@@ -1,0 +1,37 @@
+#include <libudev.h>
+#include <stddef.h>
+#include <stdlib.h>
+
+struct udev {
+    size_t refcount;
+};
+
+struct udev* udev_ref(struct udev* udev) {
+    if (udev == NULL)
+        return NULL;
+
+    udev->refcount++;
+    return udev;
+}
+
+struct udev* udev_unref(struct udev* udev) {
+    if (udev == NULL)
+        return NULL;
+
+    udev->refcount--;
+    if (udev->refcount > 0)
+        return udev;
+
+    free(udev);
+    return NULL;
+}
+
+struct udev* udev_new(void) {
+    struct udev* udev = calloc(1, sizeof(*udev));
+
+    if (!udev)
+        return NULL;
+
+    udev->refcount = 1;
+    return udev;
+}
