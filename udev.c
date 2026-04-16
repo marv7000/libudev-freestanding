@@ -1,10 +1,7 @@
-#include <libudev.h>
-#include <stddef.h>
+#include "udev_internal.h"
+#include <stdio.h>
 #include <stdlib.h>
-
-struct udev {
-    size_t refcount;
-};
+#include <syslog.h>
 
 struct udev* udev_ref(struct udev* udev) {
     if (udev == NULL)
@@ -33,5 +30,39 @@ struct udev* udev_new(void) {
         return NULL;
 
     udev->refcount = 1;
+    udev->log_priority = LOG_ERR;
     return udev;
+}
+
+void udev_set_log_fn(
+    struct udev* udev,
+    void (*log_fn)(struct udev*, int, const char*, int, const char*, const char*, va_list)
+) {
+    if (!udev)
+        return;
+    udev->log_fn = log_fn;
+}
+
+int udev_get_log_priority(struct udev* udev) {
+    if (!udev)
+        return 0;
+    return udev->log_priority;
+}
+
+void udev_set_log_priority(struct udev* udev, int priority) {
+    if (!udev)
+        return;
+    udev->log_priority = priority;
+}
+
+void* udev_get_userdata(struct udev* udev) {
+    if (!udev)
+        return NULL;
+    return udev->userdata;
+}
+
+void udev_set_userdata(struct udev* udev, void* userdata) {
+    if (!udev)
+        return;
+    udev->userdata = userdata;
 }
