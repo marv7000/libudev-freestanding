@@ -1,0 +1,6 @@
+#ifndef _CONFIG_H_
+#define _CONFIG_H_
+
+#define DEFAULT_CONFIG_DIR @DEFAULT_CONFIG_DIR@
+
+#endif

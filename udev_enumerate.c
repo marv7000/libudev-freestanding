@@ -1,3 +1,4 @@
+#include "udev_config.h"
 #include "udev_internal.h"
 #include <fnmatch.h>
 #include <stdlib.h>
@@ -20,8 +21,6 @@ struct udev_enumerate {
 
     struct udev_list results;
 };
-
-// --- Internal helpers ---
 
 static int match_sysattr_filter(struct udev_device* dev, struct udev_list* filter) {
     struct udev_list_entry* entry;
@@ -116,8 +115,8 @@ static int device_matches_filters(struct udev_enumerate* e, const char* syspath)
             return 0;
     }
 
-    // Subsystem check (can be done via sysdep without full device)
-    char* subsystem = udev_sysdep_get_subsystem(syspath);
+    // Subsystem check (can be done via the registry without full device)
+    char* subsystem = udev_config_get_subsystem(syspath);
     if (subsystem) {
         if (!match_name_in_list(subsystem, &e->match_subsystem)) {
             free(subsystem);
@@ -362,7 +361,7 @@ int udev_enumerate_scan_devices(struct udev_enumerate* udev_enumerate) {
     udev_list_cleanup(&udev_enumerate->results);
     udev_list_init(&udev_enumerate->results, 0);
 
-    udev_sysdep_enumerate_devices(enumerate_cb, udev_enumerate);
+    udev_config_enumerate_devices(enumerate_cb, udev_enumerate);
     sort_results(&udev_enumerate->results);
 
     return 0;
@@ -375,7 +374,7 @@ int udev_enumerate_scan_subsystems(struct udev_enumerate* udev_enumerate) {
     udev_list_cleanup(&udev_enumerate->results);
     udev_list_init(&udev_enumerate->results, 0);
 
-    udev_sysdep_enumerate_subsystems(enumerate_cb, udev_enumerate);
+    udev_config_enumerate_subsystems(enumerate_cb, udev_enumerate);
     sort_results(&udev_enumerate->results);
 
     return 0;

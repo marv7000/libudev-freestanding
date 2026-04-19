@@ -1,10 +1,12 @@
 #include "udev_internal.h"
 #include <stdlib.h>
 
+// No daemon, no event queue. udev_queue is a placeholder so callers that
+// instantiate it don't crash; queries always report "idle" and "empty".
+
 struct udev_queue {
     struct udev* udev;
     size_t refcount;
-    struct udev_sysdep_queue* sysdep;
 };
 
 struct udev_queue* udev_queue_new(struct udev* udev) {
@@ -36,7 +38,6 @@ struct udev_queue* udev_queue_unref(struct udev_queue* udev_queue) {
     if (udev_queue->refcount > 0)
         return udev_queue;
 
-    udev_sysdep_queue_free(udev_queue->sysdep);
     udev_unref(udev_queue->udev);
     free(udev_queue);
     return NULL;
@@ -48,38 +49,25 @@ struct udev* udev_queue_get_udev(struct udev_queue* udev_queue) {
     return udev_queue->udev;
 }
 
-// No daemon, so udev is not "active"
 int udev_queue_get_udev_is_active(struct udev_queue* udev_queue) {
     (void)udev_queue;
     return 0;
 }
 
-// No daemon queue, always empty
 int udev_queue_get_queue_is_empty(struct udev_queue* udev_queue) {
     (void)udev_queue;
     return 1;
 }
 
 int udev_queue_get_fd(struct udev_queue* udev_queue) {
-    if (!udev_queue)
-        return -1;
-
-    if (!udev_queue->sysdep)
-        udev_queue->sysdep = udev_sysdep_queue_new();
-
-    if (!udev_queue->sysdep)
-        return -1;
-
-    return udev_sysdep_queue_get_fd(udev_queue->sysdep);
+    (void)udev_queue;
+    return -1;
 }
 
 int udev_queue_flush(struct udev_queue* udev_queue) {
-    if (!udev_queue || !udev_queue->sysdep)
-        return 0;
-    return udev_sysdep_queue_flush(udev_queue->sysdep);
+    (void)udev_queue;
+    return 0;
 }
-
-// Deprecated functions
 
 unsigned long long int udev_queue_get_kernel_seqnum(struct udev_queue* udev_queue) {
     (void)udev_queue;

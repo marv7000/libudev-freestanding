@@ -1,0 +1,1 @@
+option('devices-dir', type: 'string', value: '/etc/udev/devices.d', description: 'Directory containing udev device configuration files')

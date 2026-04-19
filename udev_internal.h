@@ -28,6 +28,4 @@ struct udev {
     void (*log_fn)(struct udev*, int, const char*, int, const char*, const char*, va_list);
 };
 
-#include "sysdeps/sysdeps.h"
-
 #endif

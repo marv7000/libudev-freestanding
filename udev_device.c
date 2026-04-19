@@ -1,3 +1,4 @@
+#include "udev_config.h"
 #include "udev_internal.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -75,13 +76,13 @@ static void ensure_uevent_loaded(struct udev_device* dev) {
         return;
     dev->uevent_loaded = 1;
 
-    udev_sysdep_read_uevent(dev->syspath, uevent_cb, dev);
+    udev_config_read_uevent(dev->syspath, uevent_cb, dev);
 
     // Add well-known properties
     if (dev->devpath)
         udev_list_entry_add(&dev->properties, "DEVPATH", dev->devpath);
 
-    char* subsys = udev_sysdep_get_subsystem(dev->syspath);
+    char* subsys = udev_config_get_subsystem(dev->syspath);
     if (subsys) {
         udev_list_entry_add(&dev->properties, "SUBSYSTEM", subsys);
         if (!dev->subsystem)
@@ -129,7 +130,20 @@ static void ensure_db_loaded(struct udev_device* dev) {
 
     ensure_uevent_loaded(dev);
 
-    udev_sysdep_read_udev_db(dev->syspath, dev->subsystem, dev->devnum, db_cb, dev);
+    // No on-disk udev database in the config-driven backend. Synthesize a
+    // non-zero 'I' (initialized usec) record so udev_device_get_is_initialized
+    // returns true; this matches what libinput and similar consumers expect.
+    struct timespec _ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &_ts) == 0) {
+        char buf[32];
+        snprintf(
+            buf,
+            sizeof(buf),
+            "%llu",
+            (unsigned long long)_ts.tv_sec * 1000000ULL + (unsigned long long)_ts.tv_nsec / 1000ULL
+        );
+        db_cb('I', buf, dev);
+    }
 }
 
 static char* extract_sysnum(const char* sysname) {
@@ -185,7 +199,7 @@ struct udev_device* udev_device_new_from_syspath(struct udev* udev, const char* 
     if (!udev || !syspath)
         return NULL;
 
-    char* resolved = udev_sysdep_resolve_syspath(syspath);
+    char* resolved = udev_config_resolve_syspath(syspath);
     if (!resolved)
         return NULL;
 
@@ -196,7 +210,7 @@ struct udev_device* udev_device_new_from_devnum(struct udev* udev, char type, de
     if (!udev)
         return NULL;
 
-    char* syspath = udev_sysdep_resolve_devnum(type, devnum);
+    char* syspath = udev_config_resolve_devnum(type, devnum);
     if (!syspath)
         return NULL;
 
@@ -211,34 +225,9 @@ struct udev_device* udev_device_new_from_subsystem_sysname(
     if (!udev || !subsystem || !sysname)
         return NULL;
 
-    char path[PATH_MAX];
-    char resolved[PATH_MAX];
-
-    char uevent[PATH_MAX + 8];
-
-    // Try /sys/bus/{subsystem}/devices/{sysname}
-    snprintf(path, sizeof(path), "/sys/bus/%s/devices/%s", subsystem, sysname);
-    if (realpath(path, resolved)) {
-        snprintf(uevent, sizeof(uevent), "%s/uevent", resolved);
-        if (access(uevent, F_OK) == 0)
-            return device_new(udev, strdup(resolved));
-    }
-
-    // Try /sys/class/{subsystem}/{sysname}
-    snprintf(path, sizeof(path), "/sys/class/%s/%s", subsystem, sysname);
-    if (realpath(path, resolved)) {
-        snprintf(uevent, sizeof(uevent), "%s/uevent", resolved);
-        if (access(uevent, F_OK) == 0)
-            return device_new(udev, strdup(resolved));
-    }
-
-    // Try /sys/subsystem/{subsystem}/devices/{sysname}
-    snprintf(path, sizeof(path), "/sys/subsystem/%s/devices/%s", subsystem, sysname);
-    if (realpath(path, resolved)) {
-        snprintf(uevent, sizeof(uevent), "%s/uevent", resolved);
-        if (access(uevent, F_OK) == 0)
-            return device_new(udev, strdup(resolved));
-    }
+    char* probed = udev_config_probe_device(subsystem, sysname);
+    if (probed)
+        return device_new(udev, probed);
 
     return NULL;
 }
@@ -260,35 +249,10 @@ struct udev_device* udev_device_new_from_device_id(struct udev* udev, const char
         int target_ifindex = atoi(id + 1);
         if (target_ifindex <= 0)
             return NULL;
-
-        DIR* ndir = opendir("/sys/class/net");
-        if (!ndir)
+        char* syspath = udev_config_lookup_net_ifindex(target_ifindex);
+        if (!syspath)
             return NULL;
-
-        struct udev_device* result = NULL;
-        struct dirent* nde;
-        while ((nde = readdir(ndir))) {
-            if (nde->d_name[0] == '.')
-                continue;
-            char ifpath[PATH_MAX];
-            snprintf(ifpath, sizeof(ifpath), "/sys/class/net/%s/ifindex", nde->d_name);
-            FILE* f = fopen(ifpath, "re");
-            if (!f)
-                continue;
-            int idx = 0;
-            if (fscanf(f, "%d", &idx) == 1 && idx == target_ifindex) {
-                fclose(f);
-                char netpath[PATH_MAX];
-                char netresolved[PATH_MAX];
-                snprintf(netpath, sizeof(netpath), "/sys/class/net/%s", nde->d_name);
-                if (realpath(netpath, netresolved))
-                    result = device_new(udev, strdup(netresolved));
-                break;
-            }
-            fclose(f);
-        }
-        closedir(ndir);
-        return result;
+        return device_new(udev, syspath);
     }
     case '+': {
         // +subsystem:sysname
@@ -403,7 +367,7 @@ struct udev_device* udev_device_get_parent(struct udev_device* udev_device) {
 
     if (!udev_device->parent_loaded) {
         udev_device->parent_loaded = 1;
-        char* parent_syspath = udev_sysdep_get_parent_syspath(udev_device->syspath);
+        char* parent_syspath = udev_config_get_parent_syspath(udev_device->syspath);
         if (parent_syspath)
             udev_device->parent = device_new(udev_device->udev, parent_syspath);
     }
@@ -435,8 +399,6 @@ struct udev_device* udev_device_get_parent_with_subsystem_devtype(
     return NULL;
 }
 
-// --- Public API: Property getters ---
-
 const char* udev_device_get_devpath(struct udev_device* udev_device) {
     if (!udev_device)
         return NULL;
@@ -447,7 +409,7 @@ const char* udev_device_get_subsystem(struct udev_device* udev_device) {
     if (!udev_device)
         return NULL;
     if (!udev_device->subsystem)
-        udev_device->subsystem = udev_sysdep_get_subsystem(udev_device->syspath);
+        udev_device->subsystem = udev_config_get_subsystem(udev_device->syspath);
     return udev_device->subsystem;
 }
 
@@ -483,7 +445,7 @@ const char* udev_device_get_devnode(struct udev_device* udev_device) {
     if (!udev_device->devnode) {
         ensure_uevent_loaded(udev_device);
         if (!udev_device->devnode)
-            udev_device->devnode = udev_sysdep_resolve_devnode(udev_device->syspath);
+            udev_device->devnode = udev_config_get_devnode(udev_device->syspath);
     }
     return udev_device->devnode;
 }
@@ -534,7 +496,7 @@ struct udev_list_entry* udev_device_get_sysattr_list_entry(struct udev_device* u
         return NULL;
     if (!udev_device->sysattrs_listed) {
         udev_device->sysattrs_listed = 1;
-        udev_sysdep_list_sysattrs(udev_device->syspath, sysattr_list_cb, udev_device);
+        udev_config_list_sysattrs(udev_device->syspath, sysattr_list_cb, udev_device);
     }
     return udev_list_get_head(&udev_device->sysattrs);
 }
@@ -554,7 +516,7 @@ const char* udev_device_get_driver(struct udev_device* udev_device) {
     if (!udev_device->driver) {
         ensure_uevent_loaded(udev_device);
         if (!udev_device->driver)
-            udev_device->driver = udev_sysdep_get_driver(udev_device->syspath);
+            udev_device->driver = udev_config_get_driver(udev_device->syspath);
     }
     return udev_device->driver;
 }
@@ -606,8 +568,8 @@ const char* udev_device_get_sysattr_value(struct udev_device* udev_device, const
     if (entry && udev_list_entry_get_value(entry))
         return udev_list_entry_get_value(entry);
 
-    // Read from sysfs
-    char* value = udev_sysdep_read_sysattr(udev_device->syspath, sysattr);
+    // Read from registry
+    char* value = udev_config_read_sysattr(udev_device->syspath, sysattr);
     if (!value)
         return NULL;
 
@@ -628,13 +590,10 @@ int udev_device_set_sysattr_value(struct udev_device* udev_device, const char* s
         return 0;
     }
 
-    int r = udev_sysdep_write_sysattr(udev_device->syspath, sysattr, value);
-    if (r < 0)
-        return r;
-
-    // Update cache
-    udev_list_entry_add(&udev_device->sysattrs, sysattr, value);
-    return 0;
+    // The config-driven backend is read-only; sysattrs come from static
+    // configuration files and cannot be modified at runtime.
+    (void)value;
+    return -EROFS;
 }
 
 int udev_device_has_tag(struct udev_device* udev_device, const char* tag) {
